@@ -9,6 +9,8 @@ cd "$PROJECT_DIR"
 # --- Prerequisites ---
 ensure_prerequisites() {
     log_step "Checking prerequisites..."
+    load_env
+    log_info "Stack variant: $(stack_variant)"
 
     require_commands docker curl jq nc || exit 1
 
@@ -18,6 +20,16 @@ ensure_prerequisites() {
     fi
     log_info "Docker: $(docker --version | cut -d' ' -f3)"
     log_info "Compose: $(docker compose version --short)"
+
+    if is_intel; then
+        if ! has_render_node; then
+            log_error "No GPU render node under /dev/dri — the Intel iGPU isn't visible to Linux"
+            log_error "Check the iGPU is enabled in BIOS and the kernel is recent (6.5+ recommended)"
+            exit 1
+        fi
+        log_info "Intel iGPU render node OK"
+        return 0
+    fi
 
     if ! docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi &>/dev/null; then
         log_error "NVIDIA GPU not accessible through Docker"
@@ -36,8 +48,33 @@ ensure_prerequisites() {
 ensure_env() {
     log_step "Validating environment..."
     load_env
-    require_env FRIGATE_RTSP_PASSWORD DOORBELL_IP HOST_IP SYNOLOGY_IP SYNOLOGY_NFS_EXPORT
+    if is_intel; then
+        require_env FRIGATE_RTSP_PASSWORD DOORBELL_IP HOST_IP
+    else
+        require_env FRIGATE_RTSP_PASSWORD DOORBELL_IP HOST_IP SYNOLOGY_IP SYNOLOGY_NFS_EXPORT
+    fi
     log_info "Environment OK"
+}
+
+# --- Storage (Intel variant: plain directory, no NFS) ---
+ensure_local_storage() {
+    log_step "Ensuring recording storage..."
+    load_env
+
+    local path
+    path="$(storage_path)"
+    mkdir -p "$path/recordings" "$path/clips" 2>/dev/null \
+        || sudo mkdir -p "$path/recordings" "$path/clips"
+
+    log_info "Recordings at $path ($(df -h "$path" | awk 'NR==2 {print $4}') free)"
+}
+
+# --- Detection model (Intel variant) ---
+# config.intel.yml points at a YOLOv9-t ONNX file that Frigate doesn't ship.
+# Build it once before first start; the export script skips it if present.
+ensure_model() {
+    log_step "Ensuring detection model..."
+    MODEL_SIZE=t IMG_SIZE=320 "${SCRIPT_DIR}/export-yolo.sh"
 }
 
 # --- NFS ---
@@ -115,7 +152,7 @@ deploy_services() {
     local services=(mqtt frigate)
     docker compose up -d "${services[@]}"
 
-    # Wait for Frigate (slowest service - TensorRT model compilation on first run)
+    # Wait for Frigate (slowest service - model download/compilation on first run)
     log_info "Waiting for Frigate to become healthy..."
     local attempts=0
     while ! curl -sf http://localhost:5000/api/version &>/dev/null; do
@@ -181,9 +218,16 @@ main() {
 
     ensure_prerequisites
     ensure_env
-    ensure_nfs
+    if is_intel; then
+        ensure_local_storage
+    else
+        ensure_nfs
+    fi
     ensure_directories
     ensure_images
+    if is_intel; then
+        ensure_model
+    fi
     deploy_services
     verify
 }

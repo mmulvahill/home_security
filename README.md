@@ -62,9 +62,8 @@ handful of cameras doing object detection and face recognition at the same time.
 | Storage | Room for your retention window (see [Storage](#storage--retention)) | a local disk is fine; a NAS is optional |
 | Cameras | Any RTSP camera | the config is tuned for Reolink, which most people run |
 
-**No NVIDIA GPU?** Frigate also supports a Google Coral accelerator or plain CPU detection — both are
-fine for a few cameras — but this repo is wired for NVIDIA, so you'd adjust the detector in
-`frigate/config/config.yml` to go another way.
+**No NVIDIA GPU?** Use the [Intel mini PC variant](#intel-mini-pc-variant) — the same stack on a small
+Intel box, with detection and face recognition running on the integrated GPU. No graphics card, no NAS.
 
 **Multiple GPUs?** Frigate runs on GPU **0** by default. To put it on a different GPU, set
 `FRIGATE_GPU_ID` in your `.env` (e.g. `FRIGATE_GPU_ID=1`). Single-GPU machines need nothing — `0` is
@@ -84,6 +83,68 @@ nvidia-smi
 docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 ```
 If the second command prints your GPU, Docker can use it. If not, fix the NVIDIA Container Toolkit first.
+
+## Intel mini PC variant
+
+You don't need a GPU server to run this. A small Intel mini PC handles a handful of cameras, including
+face recognition, using the integrated GPU (Frigate's OpenVINO detector plus VAAPI video decode).
+
+**What to buy**
+
+| Component | Recommended | Notes |
+|---|---|---|
+| Computer | Intel N100 / N150 mini PC, 16 GB RAM | Two network ports are handy for a separate camera network |
+| Storage | The built-in SSD to start; add a 4 TB+ drive for long retention | Event clips are small, 24/7 recording is not |
+| Cameras | Reolink **PoE** cameras + a PoE switch | Frigate advises against Wi-Fi cameras — the streams drop |
+| OS | Debian 13 or Ubuntu 24.04 (wipe the preinstalled Windows) | Frigate wants kernel 6.5+ for GPU stats on these chips; both ship newer |
+
+For eight or more busy cameras, step up to a Core i3/i5 or Core Ultra mini PC.
+
+**What's different from the NVIDIA stack**
+
+| | NVIDIA (default) | Intel variant |
+|---|---|---|
+| Compose file | `docker-compose.yml` | `docker-compose.intel.yml` |
+| Frigate config | `frigate/config/config.yml` | `frigate/config/config.intel.yml` |
+| Frigate image | `stable-tensorrt` | `stable` |
+| Detection | YOLOv9-s on the NVIDIA GPU | YOLOv9-t on the iGPU (OpenVINO) |
+| Face recognition | ArcFace on the GPU | ArcFace on the iGPU (set `model_size: small` for CPU-only) |
+| Video decode | NVDEC | VAAPI |
+| Storage | NAS over NFS | local directory (`FRIGATE_MEDIA_PATH`, default `./frigate/media`) |
+| Retention | 14 days motion / 60 days events | 7 days motion / 30 days events |
+| Whisper / PlateRecognizer extras | behind the `full` profile | not included |
+
+**Setup**
+
+Prerequisites: Docker + Docker Compose v2, plus `curl`, `jq` and `nc`. No NVIDIA toolkit, no `nfs-common`.
+
+```bash
+git clone <this-repo> home_security
+cd home_security
+cp .env.example .env
+nano .env          # 1. uncomment COMPOSE_FILE=docker-compose.intel.yml
+                   # 2. fill in camera password, camera IPs, host IP
+make setup
+```
+
+That one `COMPOSE_FILE` line switches everything — `make` targets, scripts and plain `docker compose`
+commands all pick up the Intel stack. `make setup` checks the iGPU is visible, creates the storage
+directory, builds the detection model (a one-time Docker build that downloads PyTorch — allow 10–20
+minutes on a small box) and starts `mqtt` + `frigate`.
+
+Everything else in this README (cameras, face enrollment, daily operations) applies as written, except
+that camera and retention edits go in `config.intel.yml`.
+
+**Check it's using the iGPU:** in the Frigate UI, System → Metrics should show Intel GPU usage and a
+detector inference speed in the tens of milliseconds. If inference is in the hundreds of milliseconds,
+detection has fallen back to CPU — check `docker logs frigate` and that `/dev/dri` exists on the host.
+
+**More storage later:** mount a drive (or a NAS share) wherever you like and set `FRIGATE_MEDIA_PATH`
+to it in `.env`, then `make restart`.
+
+> **Status:** this variant follows Frigate's documented Intel/OpenVINO setup and its compose and YAML
+> files validate, but it has not yet been run end-to-end on a real mini PC. Expect to shake out a
+> detail or two on the first install.
 
 ## Setup
 
@@ -247,6 +308,7 @@ nvidia-smi
 ```
 home_security/
 ├── docker-compose.yml      # the whole stack (mqtt + frigate; optional services behind `full`)
+├── docker-compose.intel.yml # same stack for an Intel mini PC (iGPU / OpenVINO, local disk)
 ├── .env.example            # copy to .env and fill in
 ├── Makefile                # make setup / status / logs / health / ...
 ├── README.md               # this file
@@ -254,7 +316,8 @@ home_security/
 ├── ROADMAP.md              # planned / unbuilt features (LPR, Whisper, Home Assistant)
 ├── frigate/
 │   └── config/
-│       └── config.yml      # cameras, detection, face recognition, recording
+│       ├── config.yml      # cameras, detection, face recognition, recording
+│       └── config.intel.yml # the same, for the Intel variant
 ├── mosquitto/
 │   └── config/
 │       └── mosquitto.conf  # MQTT broker config

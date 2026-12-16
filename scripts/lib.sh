@@ -90,6 +90,29 @@ require_env() {
     fi
 }
 
+# --- Stack variant ---
+# The stack ships two compose files: docker-compose.yml (NVIDIA GPU, the
+# default) and docker-compose.intel.yml (Intel iGPU / OpenVINO). The Intel one
+# is selected by COMPOSE_FILE=docker-compose.intel.yml in .env, which Docker
+# Compose itself also honors. Call these after load_env.
+stack_variant() {
+    if [[ "${COMPOSE_FILE:-}" == *intel* ]]; then echo intel; else echo nvidia; fi
+}
+
+is_intel() { [[ "$(stack_variant)" == intel ]]; }
+
+# Host directory that holds recordings/ and clips/ for the active variant.
+storage_path() {
+    if is_intel; then
+        echo "${FRIGATE_MEDIA_PATH:-${PROJECT_DIR}/frigate/media}"
+    else
+        echo "${NFS_FRIGATE_PATH:-/mnt/synology/frigate}"
+    fi
+}
+
+# True if the host exposes a GPU render node (Intel iGPU) under /dev/dri.
+has_render_node() { compgen -G "/dev/dri/renderD*" >/dev/null; }
+
 # --- Prerequisites ---
 # Checks that a list of commands are available on PATH.
 require_commands() {

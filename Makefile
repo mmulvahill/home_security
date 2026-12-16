@@ -81,8 +81,14 @@ logs-%:
 health:
 	@./scripts/health-check.sh
 
+# NVIDIA: nvidia-smi. Intel variant (COMPOSE_FILE=...intel... in .env): intel_gpu_top
+# from the intel-gpu-tools package.
 gpu:
-	@watch -n 1 nvidia-smi
+	@if grep -qsE '^COMPOSE_FILE=.*intel' .env; then \
+		sudo intel_gpu_top; \
+	else \
+		watch -n 1 nvidia-smi; \
+	fi
 
 # --- Service shortcuts ---
 

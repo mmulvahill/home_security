@@ -1,0 +1,68 @@
+# Intel / OpenVINO variant of the stack — for a mini PC with an Intel iGPU
+# (N100 / N150 and similar). No NVIDIA GPU, no NAS required.
+#
+# Select it by adding this line to .env:
+#
+#   COMPOSE_FILE=docker-compose.intel.yml
+#
+# After that, every `make` target and script uses this file automatically.
+# See README.md -> "Intel mini PC variant".
+
+services:
+  # ============================================
+  # MQTT BROKER - same service as the NVIDIA stack
+  # ============================================
+  mqtt:
+    extends:
+      file: docker-compose.yml
+      service: mqtt
+
+  # ============================================
+  # FRIGATE - NVR with iGPU decode + OpenVINO detection
+  # ============================================
+  frigate:
+    # Default image: ships OpenVINO + VAAPI. (The -tensorrt image is NVIDIA-only.)
+    image: ghcr.io/blakeblackshear/frigate:stable
+    container_name: frigate
+    restart: unless-stopped
+    shm_size: "512mb"
+    devices:
+      # Intel iGPU: video decode (VAAPI), object detection and face recognition (OpenVINO)
+      - /dev/dri:/dev/dri
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./frigate/config:/config
+      # Recordings + clips. A local disk by default; point FRIGATE_MEDIA_PATH at
+      # a bigger drive (or an already-mounted NAS share) in .env.
+      - ${FRIGATE_MEDIA_PATH:-./frigate/media}/recordings:/media/frigate/recordings
+      - ${FRIGATE_MEDIA_PATH:-./frigate/media}/clips:/media/frigate/clips
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    ports:
+      - "5000:5000"
+      - "8554:8554"
+      - "8555:8555/tcp"
+      - "8555:8555/udp"
+    environment:
+      # Same /config directory as the NVIDIA stack, different config file.
+      - CONFIG_FILE=/config/config.intel.yml
+      - FRIGATE_RTSP_PASSWORD=${FRIGATE_RTSP_PASSWORD}
+      - FRIGATE_DOORBELL_IP=${DOORBELL_IP}
+      - FRIGATE_FLOODLIGHT_IP=${FLOODLIGHT_IP}
+      - FRIGATE_HOST_IP=${HOST_IP}
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/version"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+networks:
+  default:
+    name: security-stack
+    driver: bridge

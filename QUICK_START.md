@@ -3,6 +3,10 @@
 The condensed version. For the full story (hardware, architecture, troubleshooting), see
 [README.md](README.md).
 
+> **No NVIDIA GPU?** An Intel mini PC (N100 / N150) works too: uncomment
+> `COMPOSE_FILE=docker-compose.intel.yml` in `.env` in step 2 and skip the NVIDIA and NFS
+> prerequisites. See [Intel mini PC variant](README.md#intel-mini-pc-variant).
+
 ## 1. Prerequisites (5 min)
 
 - Linux host with Docker + Docker Compose v2
