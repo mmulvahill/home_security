@@ -1,17 +1,21 @@
 #!/bin/bash
-# Export a YOLOv9 detection model to ONNX for Frigate's GPU (onnx) detector.
+# Export a YOLOv9 detection model to ONNX for Frigate's onnx (NVIDIA) or
+# openvino (Intel) detector.
 #
 # Frigate's stable-tensorrt image runs ONNX models on the NVIDIA GPU via the
-# onnxruntime CUDA execution provider, but does NOT ship a YOLOv9 model — it
+# onnxruntime CUDA execution provider, and the default image runs the same
+# file on an Intel iGPU via OpenVINO, but neither ships a YOLOv9 model — it
 # must be generated. This builds a throwaway Docker image that clones YOLOv9,
 # downloads the pretrained weights, and exports a simplified .onnx, then drops
 # it into frigate/config/model_cache/ (gitignored build artifact).
 #
 # Idempotent: skips the export if the target .onnx already exists (use --force
-# to regenerate). Referenced by frigate/config/config.yml (model.path).
+# to regenerate). Referenced by model.path in frigate/config/config.yml
+# (yolov9-s) and frigate/config/config.intel.yml (yolov9-t).
 #
 # Usage:
 #   scripts/export-yolo.sh                 # defaults: size=s, imgsz=320
+#   MODEL_SIZE=t scripts/export-yolo.sh    # Intel variant (make setup does this)
 #   MODEL_SIZE=m IMG_SIZE=640 scripts/export-yolo.sh
 #   scripts/export-yolo.sh --force
 
@@ -87,6 +91,6 @@ else
     log_info "Copied to ${OUT_PATH}."
 fi
 
-log_info "Done. Ensure frigate/config/config.yml model.path points at:"
+log_info "Done. Ensure model.path in your Frigate config points at:"
 log_info "  /config/model_cache/${OUT_NAME}"
 log_warn "Restart Frigate to load it: docker restart frigate (or 'make restart-frigate')"

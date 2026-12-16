@@ -48,9 +48,17 @@ else
     test_warn "no messages in 30s"
 fi
 
+[[ -f .env ]] && load_env
+
 # GPU
 echo -n "GPU... "
-if nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits -i 0 &>/dev/null; then
+if is_intel; then
+    if docker exec frigate sh -c 'ls /dev/dri/renderD* >/dev/null 2>&1'; then
+        test_pass "Intel iGPU visible inside the frigate container"
+    else
+        test_fail "no /dev/dri render node inside the frigate container"
+    fi
+elif nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits -i 0 &>/dev/null; then
     gpu_util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits -i 0)
     test_pass "GPU 0 accessible (${gpu_util}% util)"
 else
@@ -60,10 +68,12 @@ fi
 # Recording storage
 echo -n "Recording storage... "
 load_env 2>/dev/null || true
-mount_path="${NFS_FRIGATE_PATH:-/mnt/synology/frigate}"
-if mountpoint -q "$mount_path" 2>/dev/null; then
+mount_path="$(storage_path)"
+if mountpoint -q "$mount_path" 2>/dev/null || { is_intel && [[ -d "$mount_path" ]]; }; then
     avail=$(df -h "$mount_path" | awk 'NR==2 {print $4}')
     test_pass "$avail available"
+elif is_intel; then
+    test_fail "storage directory $mount_path missing"
 else
     test_fail "NFS not mounted"
 fi

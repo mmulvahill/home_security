@@ -36,14 +36,21 @@ auto_restart() {
     for svc in mqtt frigate; do
         if ! docker ps --format '{{.Names}}' | grep -q "^${svc}$"; then
             echo "Auto-restarting $svc..."
-            docker compose -f "${PROJECT_DIR}/docker-compose.yml" up -d "$svc"
+            # No -f: Compose picks the file from COMPOSE_FILE in .env (default docker-compose.yml)
+            docker compose up -d "$svc"
         fi
     done
 }
 
 check_disk() {
-    local mount_point="${NFS_FRIGATE_PATH:-/mnt/synology/frigate}"
-    if ! mountpoint -q "$mount_point" 2>/dev/null; then
+    local mount_point
+    mount_point="$(storage_path)"
+    if is_intel; then
+        if [[ ! -d "$mount_point" ]]; then
+            alert "Storage directory $mount_point is missing"
+            return 1
+        fi
+    elif ! mountpoint -q "$mount_point" 2>/dev/null; then
         alert "NFS mount $mount_point is not mounted"
         return 1
     fi
@@ -63,6 +70,10 @@ check_cameras() {
 }
 
 check_gpu() {
+    if is_intel; then
+        has_render_node || alert "Intel iGPU render node missing under /dev/dri"
+        return 0
+    fi
     if ! nvidia-smi &>/dev/null; then
         alert "GPU not responding"
         return 1

@@ -7,7 +7,7 @@ cd "$PROJECT_DIR"
 
 load_env 2>/dev/null || true
 
-BACKUP_DIR="${BACKUP_DIR:-${NFS_FRIGATE_PATH:-/mnt/synology/frigate}/backups}"
+BACKUP_DIR="${BACKUP_DIR:-$(storage_path)/backups}"
 DATE=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="security-stack-backup-${DATE}.tar.gz"
 TMP_BACKUP="/tmp/security-backup-$$"
@@ -18,7 +18,7 @@ echo "Starting backup at $(date)"
 
 # Config files
 cp .env.example "$TMP_BACKUP/"
-cp docker-compose.yml "$TMP_BACKUP/"
+cp docker-compose.yml docker-compose.intel.yml "$TMP_BACKUP/"
 cp -r frigate/config "$TMP_BACKUP/frigate-config"
 cp -r mosquitto/config "$TMP_BACKUP/mosquitto-config"
 cp -r scripts "$TMP_BACKUP/"

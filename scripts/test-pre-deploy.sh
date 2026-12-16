@@ -26,9 +26,18 @@ else
     test_fail "not available"
 fi
 
+# Load .env early (if present) so the checks below know the stack variant
+[[ -f .env ]] && load_env
+
 # GPU access
 echo -n "GPU access... "
-if docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi &>/dev/null; then
+if is_intel; then
+    if has_render_node; then
+        test_pass "Intel iGPU render node present"
+    else
+        test_fail "no render node under /dev/dri"
+    fi
+elif docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi &>/dev/null; then
     test_pass "NVIDIA GPU accessible"
 else
     test_fail "NVIDIA GPU not accessible"
@@ -39,7 +48,9 @@ echo -n "Environment... "
 if [[ -f .env ]]; then
     load_env
     missing=""
-    for var in FRIGATE_RTSP_PASSWORD DOORBELL_IP HOST_IP SYNOLOGY_IP SYNOLOGY_NFS_EXPORT; do
+    required="FRIGATE_RTSP_PASSWORD DOORBELL_IP HOST_IP"
+    is_intel || required="$required SYNOLOGY_IP SYNOLOGY_NFS_EXPORT"
+    for var in $required; do
         val="${!var:-}"
         if [[ -z "$val" || "$val" == *"x.x"* || "$val" == *"password_here"* || "$val" == *"changeme"* ]]; then
             missing="$missing $var"
@@ -54,29 +65,39 @@ else
     test_fail ".env file not found"
 fi
 
-# NFS mount
-echo -n "NFS mount... "
+# Storage (NFS mount for the NVIDIA stack, a plain directory for Intel)
+echo -n "Storage... "
 load_env 2>/dev/null || true
-mount_path="${NFS_FRIGATE_PATH:-/mnt/synology/frigate}"
-if mountpoint -q "$mount_path" 2>/dev/null; then
+mount_path="$(storage_path)"
+if is_intel; then
+    if [[ -d "$mount_path" ]]; then
+        test_pass "storage directory at $mount_path"
+    else
+        test_warn "$mount_path doesn't exist yet (make setup creates it)"
+    fi
+elif mountpoint -q "$mount_path" 2>/dev/null; then
     test_pass "NFS mounted at $mount_path"
 else
     test_fail "NFS not mounted at $mount_path"
 fi
 
-# NFS writable
-echo -n "NFS writable... "
-if touch "$mount_path/.test" 2>/dev/null && rm "$mount_path/.test" 2>/dev/null; then
+# Storage writable
+echo -n "Storage writable... "
+if is_intel && [[ ! -d "$mount_path" ]]; then
+    test_warn "skipped (directory not created yet)"
+elif touch "$mount_path/.test" 2>/dev/null && rm "$mount_path/.test" 2>/dev/null; then
     test_pass "writable (user)"
 elif sudo touch "$mount_path/.test" 2>/dev/null && sudo rm "$mount_path/.test" 2>/dev/null; then
     test_warn "writable as root only (OK for Docker)"
 else
-    test_fail "NFS is not writable"
+    test_fail "storage is not writable"
 fi
 
 # Frigate config syntax
-echo -n "Frigate config... "
-if python3 -c "import yaml; yaml.safe_load(open('frigate/config/config.yml'))" 2>/dev/null; then
+frigate_config="frigate/config/config.yml"
+is_intel && frigate_config="frigate/config/config.intel.yml"
+echo -n "Frigate config ($frigate_config)... "
+if python3 -c "import yaml; yaml.safe_load(open('$frigate_config'))" 2>/dev/null; then
     test_pass "valid YAML"
 else
     test_fail "invalid YAML"

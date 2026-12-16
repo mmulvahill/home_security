@@ -45,6 +45,7 @@ frigate/config/.vacuum
 frigate/config/backup.db
 frigate/config/backup_config.yaml
 frigate/config/model_cache/
+frigate/media/
 platerecognizer/
 whisper/
 

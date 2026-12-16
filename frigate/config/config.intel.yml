@@ -1,0 +1,208 @@
+# Frigate NVR Configuration — Intel / OpenVINO variant
+# Used by docker-compose.intel.yml (via CONFIG_FILE). Same cameras, zones and
+# tracking as config.yml; only the detector, video decode and retention differ.
+
+mqtt:
+  enabled: true
+  host: mqtt
+  port: 1883
+  topic_prefix: frigate
+  client_id: frigate
+  stats_interval: 60
+
+# Object detection on the Intel iGPU via OpenVINO (default Frigate image).
+# If detection ever falls behind with many cameras, add a second detector
+# (ov_1) with the same settings.
+detectors:
+  ov_0:
+    type: openvino
+    device: GPU
+
+# YOLOv9-t exported to ONNX (320x320) — the "tiny" variant, sized for an
+# N100/N150-class iGPU. `make setup` generates it with scripts/export-yolo.sh.
+# On a faster iGPU (Core i3/i5/Ultra) you can step up to yolov9-s:
+#   MODEL_SIZE=s scripts/export-yolo.sh   then change `path` below.
+model:
+  model_type: yolo-generic
+  width: 320
+  height: 320
+  input_tensor: nchw
+  input_dtype: float
+  path: /config/model_cache/yolov9-t-320.onnx
+  labelmap_path: /labelmap/coco-80.txt
+
+# Native face recognition. model_size: large = ArcFace embeddings, which
+# Frigate runs on the iGPU through OpenVINO. If the box struggles, switch to
+# `small` (FaceNet, CPU-only, less accurate). Runs on person detections; enroll
+# known faces via the Frigate UI (Settings -> Face Library). Models download
+# automatically on first start.
+face_recognition:
+  enabled: true
+  model_size: large
+
+database:
+  path: /config/frigate.db
+
+# VAAPI picks the decode profile automatically, so it handles both H.264 and
+# H.265 streams. Right for Intel gen 8-12, which includes N100/N150. On
+# 13th-gen+ Core CPUs, Frigate recommends preset-intel-qsv-h264 / -h265.
+ffmpeg:
+  hwaccel_args: preset-vaapi
+  output_args:
+    record: preset-record-generic-audio-aac
+
+go2rtc:
+  streams:
+    front_door:
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DOORBELL_IP}:554/h264Preview_01_main
+    front_door_sub:
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DOORBELL_IP}:554/Preview_01_sub
+    backyard_floodlight:
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_FLOODLIGHT_IP}:554/h264Preview_01_main
+    backyard_floodlight_sub:
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_FLOODLIGHT_IP}:554/h264Preview_01_sub
+  webrtc:
+    candidates:
+      - '{FRIGATE_HOST_IP}:8555'
+      - stun:8555
+
+# Retention is shorter than the NVIDIA/NAS config because this variant
+# defaults to a local disk. Raise these if you have the space.
+record:
+  enabled: true
+  retain:
+    days: 7
+    mode: motion
+  alerts:
+    retain:
+      days: 30
+    pre_capture: 5
+    post_capture: 10
+  detections:
+    retain:
+      days: 30
+    pre_capture: 5
+    post_capture: 10
+snapshots:
+  enabled: true
+  clean_copy: true
+  timestamp: true
+  bounding_box: true
+  retain:
+    default: 30
+
+objects:
+  track:
+    - person
+    - car
+    - motorcycle
+    - bicycle
+    - dog
+    - cat
+  filters:
+    person:
+      min_area: 5000
+      max_area: 100000
+      threshold: 0.7
+    car:
+      min_area: 10000
+      threshold: 0.7
+
+audio:
+  enabled: true
+  listen:
+    - bark
+    - fire_alarm
+    - glass_breaking
+    - scream
+    - speech
+    - yell
+
+cameras:
+  front_door:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: 
+            rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DOORBELL_IP}:554/Preview_01_sub
+          roles:
+            - detect
+            - audio
+        - path: 
+            rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DOORBELL_IP}:554/h264Preview_01_main
+          roles:
+            - record
+    detect:
+      enabled: true
+      width: 640
+      height: 480
+      # Doorbell on a busy scene; 5fps detection is plenty and halves the
+      # per-camera CPU (frigate.process:front_door was ~62% of a core at 10fps).
+      fps: 5
+    audio:
+      enabled: true
+    objects:
+      track:
+        - person
+      filters:
+        person:
+          min_score: 0.6
+          threshold: 0.7
+    zones:
+      porch:
+        coordinates: 0,480,640,480,640,200,0,200
+        objects:
+          - person
+    snapshots:
+      enabled: true
+      bounding_box: true
+    mqtt:
+      enabled: true
+      timestamp: true
+      bounding_box: true
+      crop: true
+
+  backyard_floodlight:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_FLOODLIGHT_IP}:554/h264Preview_01_sub
+          roles:
+            - detect
+            - audio
+        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_FLOODLIGHT_IP}:554/h264Preview_01_main
+          roles:
+            - record
+    detect:
+      enabled: true
+      width: 1280
+      height: 384
+      fps: 5
+    audio:
+      enabled: true
+    objects:
+      track:
+        - person
+        - car
+        - dog
+      filters:
+        person:
+          min_score: 0.6
+          threshold: 0.7
+        car:
+          min_score: 0.6
+          threshold: 0.7
+        dog:
+          min_score: 0.5
+          threshold: 0.65
+    snapshots:
+      enabled: true
+      bounding_box: true
+    mqtt:
+      enabled: true
+      timestamp: true
+      bounding_box: true
+      crop: true
+detect:
+  enabled: true
+version: 0.16-0
